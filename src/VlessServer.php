@@ -590,6 +590,12 @@ final class VlessServer
         $id = ++$this->nextId;
         $sentResponseHeader = !$sendResponseHeader;
 
+        // The connect probe below is not the connection's own watcher, so `$far->close()` does
+        // not know it. A phone that hangs up while the connect is still pending closes `$far`,
+        // which closes `$socket`; a probe left on the loop then crashes pig on the next tick
+        // ("Writer … watches a closed stream"). The close takes the probe off with it.
+        $probe = null;
+
         $far = new Connection(
             $socket,
             onMessage: static function (Connection $far, mixed $chunk) use ($phone, $vision, $realityState, &$sentResponseHeader): void {
@@ -609,7 +615,11 @@ final class VlessServer
                 }
                 $phone->send($prefix . (string) $chunk);
             },
-            onClose: function () use ($phone, $id): void {
+            onClose: function () use ($phone, $id, &$probe): void {
+                if ($probe !== null) {
+                    Loop::get()->cancel($probe);
+                    $probe = null;
+                }
                 unset($this->connections[$id]);
                 $phone->close();
             },
@@ -619,9 +629,9 @@ final class VlessServer
         $this->connections[$id] = $far;
 
         // Connected or refused shows as writable; `stream_socket_get_name(…, true)` says which.
-        $probe = null;
         $probe = Loop::get()->onWritable($socket, function () use (&$probe, $socket, $far, $phone, $payload, $target, $vision, &$sentResponseHeader): void {
             Loop::get()->cancel((string) $probe);
+            $probe = null;
 
             if (stream_socket_get_name($socket, true) === false) {
                 Logger::debug("[vless] {$target}: connect failed");

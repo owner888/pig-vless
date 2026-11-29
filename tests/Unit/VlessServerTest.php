@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Pig\Async\Async;
 use Pig\Async\Loop;
 use Pig\Async\Socket;
+use Pig\CodingAgent\Web\Connection;
+use PigVless\Raw;
 use PigVless\VlessServer;
 use RuntimeException;
 
@@ -125,6 +127,32 @@ final class VlessServerTest extends TestCase
     public function testSomethingThatIsNotVlessIsClosed(): void
     {
         $this->assertSame('', $this->through("GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+    }
+
+    public function testAPhoneThatHangsUpWhileTheConnectIsPendingLeavesNoWatcherBehind(): void
+    {
+        // Regression: the connect probe outlived `$far->close()` and the next tick threw
+        // "Writer … watches a closed stream; cancel the watcher before closing it".
+        $port = self::freePort();
+        $listener = stream_socket_server("tcp://127.0.0.1:{$port}") ?: throw new RuntimeException('no listener');
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP) ?: throw new RuntimeException('no pair');
+        $phone = new Connection($pair[0], onMessage: static fn () => null, onClose: static fn () => null, protocol: Raw::class);
+
+        $connect = (fn (Connection $phone, string $host, int $port, string $payload): ?Connection => $this->connect($phone, $host, $port, $payload))
+            ->call($this->server, $phone, '127.0.0.1', $port, 'x');
+        $this->assertNotNull($connect);
+
+        $phone->close();
+        $connect->close();
+
+        // setUp's listeners keep the loop waiting on I/O; a short timer bounds the tick.
+        $timer = Loop::get()->delay(0.05, static fn () => null);
+        Loop::get()->tick();
+        Loop::get()->cancel($timer);
+
+        fclose($listener);
+        fclose($pair[1]);
+        $this->assertTrue(true, 'the tick did not throw');
     }
 
     public function testTheHeaderParserKnowsAllThreeAddressTypes(): void

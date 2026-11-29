@@ -3,6 +3,12 @@
 What changed, newest first, in pig's format: `## Unreleased` while working, `## [x.y.z] - YYYY-MM-DD`
 at release. The version lives in the git tag only.
 
+## [0.2.1] - 2026-11-29
+
+### Fixed
+
+- **Phone hanging up mid-connect crashed pig** — the outbound connect probe (`onWritable`) was not cancelled when the relay closed before the connect finished, so the next loop tick threw `Writer … watches a closed stream`. Closing the outbound connection now takes the probe off the loop.
+
 ## [0.2.0] - 2026-11-25
 
 ### New Features
