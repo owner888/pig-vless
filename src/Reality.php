@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace PigVless;
 
 use InvalidArgumentException;
-use OpenSSLAsymmetricKey;
+use SodiumException;
 use Pig\CodingAgent\Web\Protocols\ProtocolInterface;
 use Pig\CodingAgent\Web\TcpConnection;
 use RuntimeException;
@@ -42,16 +42,11 @@ final class Reality implements ProtocolInterface
 
     public const int TLS_CHACHA20_POLY1305_SHA256 = 0x1303;
 
-    /** ASN.1 SubjectPublicKeyInfo prefix for a 32-byte X25519 public key (OID 1.3.101.110). */
-    private const string X25519_SPKI_PREFIX = "\x30\x2a\x30\x05\x06\x03\x2b\x65\x6e\x03\x21\x00";
-
-    /** ASN.1 PKCS#8 PrivateKeyInfo prefix for a 32-byte X25519 private key (OID 1.3.101.110). */
-    private const string X25519_PKCS8_PREFIX = "\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x6e\x04\x22\x04\x20";
-
     /** @var \WeakMap<TcpConnection, self>|null */
     private static ?\WeakMap $states = null;
 
-    private static ?OpenSSLAsymmetricKey $ed25519Key = null;
+    /** The temporary Ed25519 secret key (libsodium's 64-byte form), made once per process. */
+    private static ?string $ed25519Secret = null;
 
     private static string $ed25519PubRaw = '';
 
@@ -129,16 +124,7 @@ final class Reality implements ProtocolInterface
      */
     public static function generateKeyPair(): array
     {
-        $pkey = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_X25519]);
-        if ($pkey === false) {
-            throw new RuntimeException('Failed to generate X25519 key pair');
-        }
-        $details = openssl_pkey_get_details($pkey);
-        $priv = (string) ($details['x25519']['priv_key'] ?? '');
-        $pub = (string) ($details['x25519']['pub_key'] ?? '');
-        if (strlen($priv) !== 32 || strlen($pub) !== 32) {
-            throw new RuntimeException('Invalid X25519 key details from OpenSSL');
-        }
+        [$priv, $pub] = self::x25519KeyPair();
 
         return [
             'privateKey' => self::base64UrlEncode($priv),
@@ -152,13 +138,33 @@ final class Reality implements ProtocolInterface
         if (strlen($privateKeyRaw) !== 32) {
             throw new InvalidArgumentException('X25519 private key must be 32 bytes');
         }
-        if (function_exists('sodium_crypto_scalarmult_base')) {
-            return sodium_crypto_scalarmult_base($privateKeyRaw);
-        }
-        $pkey = self::loadPrivateKey($privateKeyRaw);
-        $details = openssl_pkey_get_details($pkey);
+        self::requireSodium();
 
-        return (string) ($details['x25519']['pub_key'] ?? '');
+        return sodium_crypto_scalarmult_base($privateKeyRaw);
+    }
+
+    /**
+     * A fresh X25519 key pair as raw 32-byte strings.
+     *
+     * Curve25519 goes through ext-sodium, not ext-openssl: `OPENSSL_KEYTYPE_X25519`,
+     * `OPENSSL_KEYTYPE_ED25519` and Ed25519 `openssl_sign()` only exist from PHP 8.4, and pig
+     * runs on 8.3. ext-sodium has all three on every supported PHP.
+     *
+     * @return array{0: string, 1: string} [private, public]
+     */
+    private static function x25519KeyPair(): array
+    {
+        self::requireSodium();
+        $pair = sodium_crypto_box_keypair();
+
+        return [sodium_crypto_box_secretkey($pair), sodium_crypto_box_publickey($pair)];
+    }
+
+    private static function requireSodium(): void
+    {
+        if (!function_exists('sodium_crypto_scalarmult')) {
+            throw new RuntimeException('REALITY needs the sodium PHP extension (ext-sodium), which this PHP does not have');
+        }
     }
 
     /** Decode a base64url / base64 / hex X25519 key into 32 raw bytes. */
@@ -201,19 +207,14 @@ final class Reality implements ProtocolInterface
         if (strlen($privateKeyRaw) !== 32 || strlen($peerPublicKeyRaw) !== 32) {
             return false;
         }
-        $priv = self::loadPrivateKey($privateKeyRaw);
-        $pubPem = "-----BEGIN PUBLIC KEY-----\n"
-            . base64_encode(self::X25519_SPKI_PREFIX . $peerPublicKeyRaw)
-            . "\n-----END PUBLIC KEY-----\n";
+        self::requireSodium();
 
-        set_error_handler(static fn (): bool => true);
         try {
-            $shared = openssl_pkey_derive($pubPem, $priv);
-        } finally {
-            restore_error_handler();
+            // Throws on a low-order peer key (an all-zero shared secret), as OpenSSL refused it.
+            return sodium_crypto_scalarmult($privateKeyRaw, $peerPublicKeyRaw);
+        } catch (SodiumException) {
+            return false;
         }
-
-        return is_string($shared) && strlen($shared) === 32 ? $shared : false;
     }
 
     /** TLS 1.3 `HKDF-Expand-Label(Secret, Label, Context, Length)` (RFC 8446 §7.1). */
@@ -515,15 +516,7 @@ final class Reality implements ProtocolInterface
         };
 
         // 5. Generate ephemeral server X25519 key share and build ServerHello
-        $eph = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_X25519]);
-        if ($eph === false) {
-            $connection->close();
-
-            return null;
-        }
-        $ephDetails = openssl_pkey_get_details($eph);
-        $serverEphPriv = (string) $ephDetails['x25519']['priv_key'];
-        $serverEphPub = (string) $ephDetails['x25519']['pub_key'];
+        [$serverEphPriv, $serverEphPub] = self::x25519KeyPair();
         $tlsShared = self::x25519Ecdh($serverEphPriv, $clientPub);
         if ($tlsShared === false) {
             $connection->close();
@@ -567,7 +560,7 @@ final class Reality implements ProtocolInterface
         $eeMsg = "\x08" . substr(pack('N', strlen($eeBody)), 1, 3) . $eeBody;
         $transcript .= $eeMsg;
 
-        [$edKey, $edPubRaw] = self::tempEd25519();
+        [$edSecret, $edPubRaw] = self::tempEd25519();
         $certDer = self::buildRealityCertificate($edPubRaw, $authKey);
         $certEntry = substr(pack('N', strlen($certDer)), 1, 3) . $certDer . "\x00\x00";
         $certBody = "\x00" . substr(pack('N', strlen($certEntry)), 1, 3) . $certEntry;
@@ -575,8 +568,7 @@ final class Reality implements ProtocolInterface
         $transcript .= $certMsg;
 
         $toSign = str_repeat("\x20", 64) . "TLS 1.3, server CertificateVerify\x00" . hash($this->hashAlgo, $transcript, true);
-        $cvSig = '';
-        openssl_sign($toSign, $cvSig, $edKey, 0);
+        $cvSig = sodium_crypto_sign_detached($toSign, $edSecret);
         // Ed25519 SignatureScheme = 0x0807
         $cvBody = pack('nn', 0x0807, strlen($cvSig)) . $cvSig;
         $cvMsg = "\x0f" . substr(pack('N', strlen($cvBody)), 1, 3) . $cvBody;
@@ -628,13 +620,7 @@ final class Reality implements ProtocolInterface
         array $version = [1, 8, 4],
         ?int $timestamp = null,
     ): array {
-        $eph = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_X25519]);
-        if ($eph === false) {
-            throw new RuntimeException('Failed to generate client X25519 key');
-        }
-        $d = openssl_pkey_get_details($eph);
-        $clientPriv = (string) $d['x25519']['priv_key'];
-        $clientPub = (string) $d['x25519']['pub_key'];
+        [$clientPriv, $clientPub] = self::x25519KeyPair();
 
         $random = random_bytes(32);
         $shared = self::x25519Ecdh($clientPriv, $serverPublicKeyRaw);
@@ -842,34 +828,18 @@ final class Reality implements ProtocolInterface
     }
 
     /**
-     * @return array{0: OpenSSLAsymmetricKey, 1: string}
+     * @return array{0: string, 1: string} [libsodium secret key, raw 32-byte public key]
      */
     private static function tempEd25519(): array
     {
-        if (self::$ed25519Key === null) {
-            $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_ED25519]);
-            if ($key === false) {
-                throw new RuntimeException('Failed to generate temporary Ed25519 key for REALITY');
-            }
-            $d = openssl_pkey_get_details($key);
-            self::$ed25519Key = $key;
-            self::$ed25519PubRaw = (string) $d['ed25519']['pub_key'];
+        if (self::$ed25519Secret === null) {
+            self::requireSodium();
+            $pair = sodium_crypto_sign_keypair();
+            self::$ed25519Secret = sodium_crypto_sign_secretkey($pair);
+            self::$ed25519PubRaw = sodium_crypto_sign_publickey($pair);
         }
 
-        return [self::$ed25519Key, self::$ed25519PubRaw];
-    }
-
-    private static function loadPrivateKey(string $privateKeyRaw): OpenSSLAsymmetricKey
-    {
-        $pem = "-----BEGIN PRIVATE KEY-----\n"
-            . base64_encode(self::X25519_PKCS8_PREFIX . $privateKeyRaw)
-            . "\n-----END PRIVATE KEY-----\n";
-        $key = openssl_pkey_get_private($pem);
-        if ($key === false) {
-            throw new RuntimeException('Failed to load X25519 private key');
-        }
-
-        return $key;
+        return [self::$ed25519Secret, self::$ed25519PubRaw];
     }
 
     private static function asn1Len(int $len): string

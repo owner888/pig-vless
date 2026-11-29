@@ -59,7 +59,7 @@ pig install git:github.com/owner888/pig-vless
 }
 ```
 
-- **纯 PHP TLS 1.3 + REALITY**：基于 `ext-openssl` 原生支持 X25519 ECDH（含 `0x001d` 与后量子混合 `X25519MLKEM768` `0x11ec`）、HKDF-SHA256（`"REALITY"`）和 AES-256-GCM 校验 `ClientHello.sessionId`，签发 `HMAC-SHA512(AuthKey, ed25519Pub)` 临时 Ed25519 证书；未授权探测或普通浏览器流量直接透明转发至目标 `dest`。
+- **纯 PHP TLS 1.3 + REALITY**：X25519 ECDH 与 Ed25519 走 `ext-sodium`（PHP 8.3 起即可用），对称加密走 `ext-openssl`，支持 X25519 ECDH（含 `0x001d` 与后量子混合 `X25519MLKEM768` `0x11ec`）、HKDF-SHA256（`"REALITY"`）和 AES-256-GCM 校验 `ClientHello.sessionId`，签发 `HMAC-SHA512(AuthKey, ed25519Pub)` 临时 Ed25519 证书；未授权探测或普通浏览器流量直接透明转发至目标 `dest`。
 - **XTLS Vision (`xtls-rprx-vision`)**：对内层 TLS 握手做长度混淆填充与去填充，识别内层 TLS 1.3，并在内层进入 `ApplicationData` 后自动将上行与下行切换为裸密文直通（`CommandPaddingDirect = 2`），消除 TLS-in-TLS 双重加密开销。
 
 目标域名通过 `Pig\Async\Dns` 在事件循环外异步解析，不阻塞主循环。

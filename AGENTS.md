@@ -7,8 +7,9 @@ worked on. Keep this file under 100 lines.
 
 - `src/VlessServer.php` runs the listener, non-blocking TLS or REALITY handshake, VLESS header
   (+ protobuf `Addons.Flow`) parser, `Pig\Async\Dns` lookup and dual-`TcpConnection` relay.
-- `src/Reality.php` implements the pure-PHP TLS 1.3 + REALITY record-layer protocol (`ext-openssl`
-  X25519 ECDH, HKDF-SHA256/384, AES-GCM/ChaCha20-Poly1305, HMAC-SHA512 temporary Ed25519 X.509
+- `src/Reality.php` implements the pure-PHP TLS 1.3 + REALITY record-layer protocol (`ext-sodium`
+  X25519 ECDH and Ed25519, since `OPENSSL_KEYTYPE_X25519` is PHP 8.4+ and pig runs on 8.3;
+  `ext-openssl` AES-GCM/ChaCha20-Poly1305; HKDF-SHA256/384, HMAC-SHA512 temporary Ed25519 X.509
   certificate, transparent fallback to `dest`, and zero-copy splice switches).
 - `src/Vision.php` implements XTLS Vision (`xtls-rprx-vision`) padding/unpadding, inner TLS 1.3
   detection, and `CMD_DIRECT` zero-copy splice transition.

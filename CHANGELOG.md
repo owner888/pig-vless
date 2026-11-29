@@ -3,6 +3,12 @@
 What changed, newest first, in pig's format: `## Unreleased` while working, `## [x.y.z] - YYYY-MM-DD`
 at release. The version lives in the git tag only.
 
+## [0.2.2] - 2026-11-29
+
+### Fixed
+
+- **REALITY failed on PHP 8.3 with `Undefined constant "PigVless\OPENSSL_KEYTYPE_X25519"`** — `OPENSSL_KEYTYPE_X25519`, `OPENSSL_KEYTYPE_ED25519` and Ed25519 `openssl_sign()` exist only from PHP 8.4. X25519 key generation and ECDH, and the temporary Ed25519 key and its CertificateVerify signature, now use `ext-sodium`, which has them on every PHP pig supports; a PHP without ext-sodium is told so by name.
+
 ## [0.2.1] - 2026-11-29
 
 ### Fixed

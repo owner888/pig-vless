@@ -59,7 +59,7 @@ Run `/vless keygen` inside pig to auto-generate an X25519 key pair and `shortId`
 }
 ```
 
-- **Pure-PHP TLS 1.3 + REALITY**: Authenticates the client's `ClientHello.sessionId` via X25519 ECDH (`0x001d` or hybrid `X25519MLKEM768` `0x11ec`), HKDF-SHA256 (`"REALITY"`), and AES-256-GCM; issues a temporary Ed25519 X.509 certificate signed with `HMAC-SHA512(AuthKey, ed25519Pub)`. Unauthorized probes or browsers are transparently forwarded to `dest`.
+- **Pure-PHP TLS 1.3 + REALITY**: X25519 and Ed25519 run on `ext-sodium` (works from PHP 8.3), the record layer on `ext-openssl`. Authenticates the client's `ClientHello.sessionId` via X25519 ECDH (`0x001d` or hybrid `X25519MLKEM768` `0x11ec`), HKDF-SHA256 (`"REALITY"`), and AES-256-GCM; issues a temporary Ed25519 X.509 certificate signed with `HMAC-SHA512(AuthKey, ed25519Pub)`. Unauthorized probes or browsers are transparently forwarded to `dest`.
 - **XTLS Vision (`xtls-rprx-vision`)**: Pads and unpads inner TLS handshakes, detects inner TLS 1.3 traffic, and switches both uplink and downlink to zero-copy direct splice (`CommandPaddingDirect = 2`) once inner `ApplicationData` begins.
 
 Target domain names are resolved off the event loop through `Pig\Async\Dns`.
