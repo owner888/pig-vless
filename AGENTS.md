@@ -18,7 +18,7 @@ worked on. Keep this file under 100 lines.
 - `src/Config.php` reads the `vless` settings into a `VlessServer` (writing back what is missing);
   `/vless` and `pig vless` both go through it, so the phone's link is the same from either.
 - `extensions/pig-vless.php` registers the session hooks and `/vless` (`start | stop | restart | status | keygen`).
-- `cli/vless.php` is `pig vless start [-d] | stop | restart | status | keygen`, declared in
+- `cli/vless.php` is `pig vless start [-d] [--host H] [--port N] | stop | restart | status | keygen`, declared in
   `composer.json` `extra.pig.cli`; `-d` is pig's `Cli\Daemon` (`vless.pid`, `vless.log`).
 - `src/autoload.php` is the package's autoloader (git installs run no Composer), required by both.
 

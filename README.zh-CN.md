@@ -31,8 +31,9 @@ pig install git:github.com/owner888/pig-vless
 ```bash
 pig vless start -d   # 后台运行；pid 和日志在 ~/.pig/agent/vless.pid、vless.log
 pig vless start      # 前台运行，Ctrl+C 停止
+pig vless start -d --port 443   # 这次换个端口（也有 --host）；不改 vless.listen
 pig vless status     # 是否在运行、配置和链接
-pig vless restart    # 停掉再在后台启动
+pig vless restart    # 停掉再在后台启动，沿用原来的端口（--port N 换端口）
 pig vless stop
 pig vless keygen     # 同 /vless keygen；后台进程要 `pig vless restart` 才用上新密钥
 ```

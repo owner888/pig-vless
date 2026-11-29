@@ -5,12 +5,13 @@ declare(strict_types=1);
 use Pig\Async\Async;
 use Pig\Async\Loop;
 use Pig\CodingAgent\Cli\CliContext;
+use Pig\CodingAgent\Cli\Daemon;
 use Pig\CodingAgent\Settings;
 use Pig\Tui\Style;
 use PigVless\Config;
 
 /*
- * `pig vless start [-d] | stop | restart | status | keygen` — the inbound without a session, for a
+ * `pig vless start [-d] [--host H] [--port N] | stop | restart | status | keygen` — the inbound without a session, for a
  * server that should keep the port open with nobody logged in. pig runs this file for `pig vless`
  * because `composer.json` declares it (`extra.pig.cli`).
  *
@@ -19,11 +20,17 @@ use PigVless\Config;
  * -d` is. The settings are the person's own `~/.pig/agent/settings.json`, the ones `/vless` reads,
  * so the phone's link is the same either way; a project's settings are not read, since a daemon
  * belongs to no directory.
+ *
+ * `--host` / `--port` are this run's, as `pig web start`'s are (`Daemon::hostAndPort()`), and are
+ * not written to `vless.listen`: the daemon keeps them in its pid file, so `status` and `restart`
+ * know where it listens, and `restart --port N` moves it.
  */
 require_once dirname(__DIR__) . '/src/autoload.php';
 
 return static function (array $args, CliContext $cli): int {
+    $usage = 'Usage: pig vless start [-d] [--host H] [--port N] | stop | restart [--host H] [--port N] | status | keygen';
     $action = $args[0] ?? 'status';
+    $options = array_slice($args, 1);
     $background = in_array('-d', $args, true) || in_array('--daemon', $args, true);
     $daemon = $cli->daemon();
     $settings = static fn (): Settings => Settings::load($cli->cwd, $cli->home, projectTrusted: false);
@@ -45,7 +52,8 @@ return static function (array $args, CliContext $cli): int {
         return null;
     };
 
-    $start = static function (bool $background) use ($cli, $daemon, $settings, $fail): int {
+    /** @param list<string> $options */
+    $start = static function (bool $background, array $options) use ($cli, $daemon, $settings, $fail): int {
         // The daemon is this same command exec'd, and its pid file — written before the exec — names
         // this very process: that one is not a second copy.
         if (($pid = $daemon->runningPid()) !== null && $pid !== getmypid()) {
@@ -55,14 +63,24 @@ return static function (array $args, CliContext $cli): int {
         try {
             // Read, and anything missing written back, before the fork: the daemon's first words
             // go to its log, and a link nobody sees is no use.
-            $server = Config::server($settings());
+            $settingsNow = $settings();
+            [$host, $port] = Config::listen($settingsNow->get('vless.listen') ?? Config::DEFAULT_LISTEN);
+            [$host, $port, $problem] = Daemon::hostAndPort($options, $host, $port);
+
+            if ($problem !== null) {
+                return $fail($problem);
+            }
+
+            $server = Config::server($settingsNow, $host, $port);
         } catch (Throwable $e) {
             return $fail("bad configuration: {$e->getMessage()}");
         }
 
         if ($background) {
             try {
-                $pid = $daemon->start([$cli->binary, $cli->name, 'start']);
+                // The address said, not the options: the exec'd copy reads the settings again, and
+                // what this one settled on is what it must open.
+                $pid = $daemon->start([$cli->binary, $cli->name, 'start', '--host', $server->host, '--port', (string) $server->port], [$server->host, (string) $server->port]);
             } catch (RuntimeException $e) {
                 return $fail($e->getMessage());
             }
@@ -106,7 +124,7 @@ return static function (array $args, CliContext $cli): int {
 
     switch ($action) {
         case 'start':
-            return $start($background);
+            return $start($background, $options);
 
         case 'stop':
             return $stop() ?? 0;
@@ -114,13 +132,26 @@ return static function (array $args, CliContext $cli): int {
         case 'restart':
             // A restart is a background restart, as `pig web restart` is: nobody types it for a
             // server in the foreground, which has no pid file to stop.
-            return $stop() ?? $start(true);
+            // Where the running one listens, unless this restart says otherwise: the options read
+            // left to right, so the ones typed after these win.
+            $running = $daemon->notes();
+            if (count($running) >= 2) {
+                $options = ['--host', $running[0], '--port', $running[1], ...$options];
+            }
+
+            return $stop() ?? $start(true, $options);
 
         case 'status':
             $pid = $daemon->runningPid();
 
+            // A running daemon's address is the one in its pid file: `start --port N` is not in the
+            // settings.
+            $running = $daemon->notes();
+
             try {
-                $server = Config::server($settings());
+                $server = count($running) >= 2 && ctype_digit($running[1])
+                    ? Config::server($settings(), $running[0], (int) $running[1])
+                    : Config::server($settings());
             } catch (Throwable $e) {
                 return $fail("bad configuration: {$e->getMessage()}");
             }
@@ -145,12 +176,12 @@ return static function (array $args, CliContext $cli): int {
         case 'help':
         case '-h':
         case '--help':
-            echo "Usage: pig vless start [-d] | stop | restart | status | keygen\n";
+            echo $usage . "\n";
 
             return 0;
 
         default:
-            fwrite(STDERR, Style::red("Error: unknown command `pig vless {$action}`.\n") . "Usage: pig vless start [-d] | stop | restart | status | keygen\n");
+            fwrite(STDERR, Style::red("Error: unknown command `pig vless {$action}`.\n") . $usage . "\n");
 
             return 1;
     }

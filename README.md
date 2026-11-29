@@ -31,8 +31,9 @@ The same from the shell, with no session — for a machine that should keep the 
 ```bash
 pig vless start -d   # in the background; pid and log in ~/.pig/agent/vless.pid, vless.log
 pig vless start      # in the foreground, until Ctrl+C
+pig vless start -d --port 443   # this run on another port (also --host); vless.listen is not changed
 pig vless status     # running or not, the configuration, and the link
-pig vless restart    # stop, then start in the background
+pig vless restart    # stop, then start in the background, on the port it had (--port N moves it)
 pig vless stop
 pig vless keygen     # as /vless keygen; a running daemon needs `pig vless restart` to use the key
 ```

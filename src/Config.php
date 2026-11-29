@@ -18,11 +18,13 @@ final class Config
     public const string DEFAULT_LISTEN = '0.0.0.0:10086';
 
     /**
-     * The server the settings describe, not yet listening.
+     * The server the settings describe, not yet listening. `$host` and `$port`, when given, are
+     * this run's (`pig vless start --port N`) and are not written back: `vless.listen` stays what
+     * `/vless` opens.
      *
      * @throws \Throwable what `VlessServer` refuses (a bad UUID, a REALITY key that is not one, …)
      */
-    public static function server(?Settings $settings): VlessServer
+    public static function server(?Settings $settings, ?string $host = null, ?int $port = null): VlessServer
     {
         $config = $settings?->get('vless');
         $config = is_array($config) ? $config : [];
@@ -63,12 +65,12 @@ final class Config
             $reality = null;
         }
 
-        [$host, $port] = str_contains($listen, ':') ? explode(':', $listen, 2) : [$listen, '10086'];
+        [$listenHost, $listenPort] = self::listen($listen);
         $wsPath = $config['wsPath'] ?? $config['path'] ?? null;
 
         return new VlessServer(
-            $host,
-            ctype_digit($port) ? (int) $port : 10086,
+            $host ?? $listenHost,
+            $port ?? $listenPort,
             $uuid,
             is_string($config['cert'] ?? null) ? $config['cert'] : null,
             is_string($config['key'] ?? null) ? $config['key'] : null,
@@ -99,6 +101,18 @@ final class Config
         }
 
         return $pair;
+    }
+
+    /**
+     * `vless.listen` as a host and a port: `0.0.0.0:10086`, `127.0.0.1` (port 10086).
+     *
+     * @return array{0: string, 1: int}
+     */
+    public static function listen(?string $listen): array
+    {
+        [$host, $port] = str_contains((string) $listen, ':') ? explode(':', (string) $listen, 2) : [$listen ?: '0.0.0.0', '10086'];
+
+        return [$host, ctype_digit($port) ? (int) $port : 10086];
     }
 
     /** `TCP + REALITY (xtls-rprx-vision)`, `WS /vless + TLS`, `TCP`: what the server speaks. */

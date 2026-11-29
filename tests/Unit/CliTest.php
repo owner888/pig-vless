@@ -67,13 +67,50 @@ final class CliTest extends TestCase
         $this->assertSame(3, $status, "LSB's not running");
     }
 
+    public function testAPortSaidOnTheCommandLineIsThisRunsAndRestartKeepsItUntilToldOtherwise(): void
+    {
+        if (!function_exists('posix_setsid')) {
+            $this->markTestSkipped('ext-posix');
+        }
+
+        $other = self::freePort();
+        [$status, $out] = $this->pig('start', '-d', '--port', (string) $other);
+        $this->assertSame(0, $status, $out);
+        $this->assertStringContainsString("@127.0.0.1:{$other}", $out, 'the link is for the port opened');
+        $this->assertTrue($this->listening($other));
+        $this->assertFalse($this->listening($this->port), 'not the one in the settings');
+
+        [, $out] = $this->pig('status');
+        $this->assertStringContainsString("127.0.0.1:{$other}", $out, "status reads the daemon's address, not the settings'");
+
+        [$status, $out] = $this->pig('restart');
+        $this->assertSame(0, $status, $out);
+        $this->assertTrue($this->listening($other), 'restart keeps the port it was started with');
+
+        [$status, $out] = $this->pig('restart', '--port=' . $this->port);
+        $this->assertSame(0, $status, $out);
+        $this->assertTrue($this->listening($this->port), 'and moves when told');
+        $this->assertFalse($this->listening($other));
+
+        $settings = json_decode((string) file_get_contents($this->home . '/settings.json'), true);
+        $this->assertSame("127.0.0.1:{$this->port}", $settings['vless']['listen'], '`vless.listen` is not rewritten');
+    }
+
+    public function testAPortThatIsNotOneIsRefusedByName(): void
+    {
+        [$status, $out] = $this->pig('start', '--port', '70000');
+
+        $this->assertSame(1, $status);
+        $this->assertStringContainsString("--port wants a number from 1 to 65535, not '70000'", $out);
+    }
+
     public function testAnUnknownCommandIsRefusedWithTheUsage(): void
     {
         [$status, $out] = $this->pig('dance');
 
         $this->assertSame(1, $status);
         $this->assertStringContainsString('unknown command `pig vless dance`', $out);
-        $this->assertStringContainsString('Usage: pig vless start [-d] | stop | restart | status | keygen', $out);
+        $this->assertStringContainsString('Usage: pig vless start [-d] [--host H] [--port N] | stop | restart [--host H] [--port N] | status | keygen', $out);
     }
 
     public function testTheSettingsOneServerIsReadTheSameWayBothDoorsReadIt(): void
@@ -103,14 +140,15 @@ final class CliTest extends TestCase
         return [$status, implode("\n", $out)];
     }
 
-    private function listening(): bool
+    private function listening(?int $port = null): bool
     {
+        $port ??= $this->port;
         $errno = 0;
         $errstr = '';
         set_error_handler(static fn (): bool => true);
 
         try {
-            $socket = stream_socket_client("tcp://127.0.0.1:{$this->port}", $errno, $errstr, 1.0);
+            $socket = stream_socket_client("tcp://127.0.0.1:{$port}", $errno, $errstr, 1.0);
         } finally {
             restore_error_handler();
         }
