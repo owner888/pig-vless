@@ -24,6 +24,21 @@ Loading the extension writes `vless.listen` (`0.0.0.0:10086`) and a generated `v
 /vless keygen     # generate an X25519 key pair + shortId and enable REALITY + XTLS Vision
 ```
 
+### On a server: `pig vless`
+
+The same from the shell, with no session — for a machine that should keep the port open with nobody logged in. Needs a pig that runs package commands (`pig <name>`, the release after 2.0.45).
+
+```bash
+pig vless start -d   # in the background; pid and log in ~/.pig/agent/vless.pid, vless.log
+pig vless start      # in the foreground, until Ctrl+C
+pig vless status     # running or not, the configuration, and the link
+pig vless restart    # stop, then start in the background
+pig vless stop
+pig vless keygen     # as /vless keygen; a running daemon needs `pig vless restart` to use the key
+```
+
+It reads the same `~/.pig/agent/settings.json` as `/vless`, so the phone's link is the same either way. While `pig vless` holds the port, `/vless start` in a session says so.
+
 ## Transports & Settings
 
 Configure under `"vless"` in `~/.pig/agent/settings.json`:

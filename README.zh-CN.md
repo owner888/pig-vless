@@ -24,6 +24,21 @@ pig install git:github.com/owner888/pig-vless
 /vless keygen     # 生成 X25519 密钥对与 shortId 并开启 REALITY + XTLS Vision
 ```
 
+### 服务器上：`pig vless`
+
+不开会话，直接在 shell 里用同样的命令——给没人登录时也要一直开着端口的机器。需要能运行包命令（`pig <name>`）的 pig，即 2.0.45 之后的版本。
+
+```bash
+pig vless start -d   # 后台运行；pid 和日志在 ~/.pig/agent/vless.pid、vless.log
+pig vless start      # 前台运行，Ctrl+C 停止
+pig vless status     # 是否在运行、配置和链接
+pig vless restart    # 停掉再在后台启动
+pig vless stop
+pig vless keygen     # 同 /vless keygen；后台进程要 `pig vless restart` 才用上新密钥
+```
+
+和 `/vless` 读同一份 `~/.pig/agent/settings.json`，所以手机里的链接两边一样。`pig vless` 占着端口时，会话里的 `/vless start` 会说明原因。
+
 ## 传输模式与设置
 
 在 `~/.pig/agent/settings.json` 的 `"vless"` 下配置：

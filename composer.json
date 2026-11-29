@@ -3,9 +3,21 @@
     "description": "A minimal VLESS inbound (TCP, REALITY + XTLS Vision, TLS, WebSocket with 0-RTT early data, and non-blocking DNS) for the pig coding agent, so a phone running Shadowrocket, v2rayNG or sing-box can route through the machine pig runs on.",
     "type": "library",
     "license": "MIT",
-    "keywords": ["pig", "pig-package", "vless", "reality", "xtls-vision", "proxy", "websocket", "tls", "coding-agent"],
+    "keywords": [
+        "pig",
+        "pig-package",
+        "vless",
+        "reality",
+        "xtls-vision",
+        "proxy",
+        "websocket",
+        "tls",
+        "coding-agent"
+    ],
     "authors": [
-        {"name": "the developer"}
+        {
+            "name": "the developer"
+        }
     ],
     "require": {
         "php": ">=8.3"
@@ -17,7 +29,12 @@
     },
     "extra": {
         "pig": {
-            "extensions": ["./extensions/pig-vless.php"]
+            "extensions": [
+                "./extensions/pig-vless.php"
+            ],
+            "cli": {
+                "vless": "./cli/vless.php"
+            }
         }
     }
 }

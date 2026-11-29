@@ -3,6 +3,12 @@
 What changed, newest first, in pig's format: `## Unreleased` while working, `## [x.y.z] - YYYY-MM-DD`
 at release. The version lives in the git tag only.
 
+## Unreleased
+
+### New Features
+
+- **`pig vless start -d | stop | restart | status | keygen`** — the inbound from the shell, with no session, for a server that keeps the port open with nobody logged in. `-d` runs it in the background with `~/.pig/agent/vless.pid` and `vless.log`, through pig's package commands (`extra.pig.cli`, pig after 2.0.45). It reads the same settings as `/vless` (`src/Config.php`, shared by both), so the phone's link does not change; `/vless start` says when `pig vless` already holds the port.
+
 ## [0.2.2] - 2026-11-29
 
 ### Fixed
