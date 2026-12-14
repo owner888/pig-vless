@@ -6,6 +6,7 @@ use Pig\Async\Async;
 use Pig\Async\Loop;
 use Pig\CodingAgent\Cli\CliContext;
 use Pig\CodingAgent\Cli\Daemon;
+use Pig\CodingAgent\Config as PigConfig;
 use Pig\CodingAgent\Settings;
 use Pig\Tui\Style;
 use PigVless\Config;
@@ -17,9 +18,8 @@ use PigVless\Config;
  *
  * `start` stays in the foreground until Ctrl+C or SIGTERM; `start -d` is the same command in the
  * background (`CliContext::daemon()`: `~/.pig/agent/vless.pid` and `vless.log`), as `pig web start
- * -d` is. The settings are the person's own `~/.pig/agent/settings.json`, the ones `/vless` reads,
- * so the phone's link is the same either way; a project's settings are not read, since a daemon
- * belongs to no directory.
+ * -d` is. The package settings in `vless.json` are shared with `/vless`, with the user's `vless`
+ * block in `settings.json` as a legacy fallback. A daemon does not read project settings.
  *
  * `--host` / `--port` are this run's, as `pig web start`'s are (`Daemon::hostAndPort()`), and are
  * not written to `vless.listen`: the daemon keeps them in its pid file, so `status` and `restart`
@@ -33,6 +33,7 @@ return static function (array $args, CliContext $cli): int {
     $options = array_slice($args, 1);
     $background = in_array('-d', $args, true) || in_array('--daemon', $args, true);
     $daemon = $cli->daemon();
+    $config = new Config($cli->home ?? PigConfig::home());
     $settings = static fn (): Settings => Settings::load($cli->cwd, $cli->home, projectTrusted: false);
     $fail = static function (string $message): int {
         fwrite(STDERR, Style::red("Error: {$message}\n"));
@@ -53,7 +54,7 @@ return static function (array $args, CliContext $cli): int {
     };
 
     /** @param list<string> $options */
-    $start = static function (bool $background, array $options) use ($cli, $daemon, $settings, $fail): int {
+    $start = static function (bool $background, array $options) use ($cli, $daemon, $config, $settings, $fail): int {
         // The daemon is this same command exec'd, and its pid file — written before the exec — names
         // this very process: that one is not a second copy.
         if (($pid = $daemon->runningPid()) !== null && $pid !== getmypid()) {
@@ -64,14 +65,14 @@ return static function (array $args, CliContext $cli): int {
             // Read, and anything missing written back, before the fork: the daemon's first words
             // go to its log, and a link nobody sees is no use.
             $settingsNow = $settings();
-            [$host, $port] = Config::listen($settingsNow->get('vless.listen') ?? Config::DEFAULT_LISTEN);
+            [$host, $port] = $config->address($settingsNow);
             [$host, $port, $problem] = Daemon::hostAndPort($options, $host, $port);
 
             if ($problem !== null) {
                 return $fail($problem);
             }
 
-            $server = Config::server($settingsNow, $host, $port);
+            $server = $config->server($settingsNow, $host, $port);
         } catch (Throwable $e) {
             return $fail("bad configuration: {$e->getMessage()}");
         }
@@ -150,8 +151,8 @@ return static function (array $args, CliContext $cli): int {
 
             try {
                 $server = count($running) >= 2 && ctype_digit($running[1])
-                    ? Config::server($settings(), $running[0], (int) $running[1])
-                    : Config::server($settings());
+                    ? $config->server($settings(), $running[0], (int) $running[1])
+                    : $config->server($settings());
             } catch (Throwable $e) {
                 return $fail("bad configuration: {$e->getMessage()}");
             }
@@ -165,8 +166,12 @@ return static function (array $args, CliContext $cli): int {
             return $pid !== null ? 0 : 3; // LSB's "program is not running", as `pig web status`
 
         case 'keygen':
-            $pair = Config::keygen($settings());
-            echo "Generated REALITY X25519 key pair (saved to vless.reality):\nPrivateKey: {$pair['privateKey']}\nPublicKey:  {$pair['publicKey']}\n";
+            try {
+                $pair = $config->keygen($settings());
+            } catch (Throwable $e) {
+                return $fail("could not save the key: {$e->getMessage()}");
+            }
+            echo "Generated REALITY X25519 key pair (saved to vless.json):\nPrivateKey: {$pair['privateKey']}\nPublicKey:  {$pair['publicKey']}\n";
             if ($daemon->runningPid() !== null) {
                 echo Style::dim("The running daemon still has the old key: `pig vless restart`.\n");
             }

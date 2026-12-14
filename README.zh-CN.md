@@ -10,11 +10,11 @@
 pig install git:github.com/owner888/pig-vless
 ```
 
-没有 Composer 依赖。`pig-vless` 原先随 pig 自带，现在是独立包。`pig update` 会删掉旧的自带副本并打印上面这行安装命令；已有的 `vless.*` 设置和 `disabledExtensions: ["pig-vless"]` 继续有效。
+需要 pig 2.0.68 或更高版本，没有 Composer 依赖。`pig-vless` 原先随 pig 自带，现在是独立包。`pig update` 会删掉旧的自带副本并打印上面这行安装命令；已有的 `vless.*` 设置和 `disabledExtensions: ["pig-vless"]` 继续有效。
 
 ## 用法
 
-加载扩展时会把 `vless.listen`（`0.0.0.0:10086`）和自动生成的 `vless.uuid` 写进 `~/.pig/agent/settings.json`，保证手机里的链接重启后依然有效，但**不开口绝不监听端口**：
+默认地址是 `0.0.0.0:10086`。如果没有配置 UUID，扩展会生成一个并保存到 `~/.pig/agent/vless.json`，保证手机里的链接重启后依然有效。**只有手动启动才会监听端口**：
 
 ```text
 /vless start      # 开启监听
@@ -26,7 +26,7 @@ pig install git:github.com/owner888/pig-vless
 
 ### 服务器上：`pig vless`
 
-不开会话，直接在 shell 里用同样的命令——给没人登录时也要一直开着端口的机器。需要能运行包命令（`pig <name>`）的 pig，即 2.0.45 之后的版本。
+不开会话，直接在 shell 里用同样的命令，适用于没人登录时也需要保持监听的机器。
 
 ```bash
 pig vless start -d   # 后台运行；pid 和日志在 ~/.pig/agent/vless.pid、vless.log
@@ -38,11 +38,11 @@ pig vless stop
 pig vless keygen     # 同 /vless keygen；后台进程要 `pig vless restart` 才用上新密钥
 ```
 
-和 `/vless` 读同一份 `~/.pig/agent/settings.json`，所以手机里的链接两边一样。`pig vless` 占着端口时，会话里的 `/vless start` 会说明原因。
+与 `/vless` 共用 `vless.json`；命令行只用用户设置兜底，不读取项目设置。`pig vless` 占着端口时，会话里的 `/vless start` 会说明原因。
 
 ## 传输模式与设置
 
-在 `~/.pig/agent/settings.json` 的 `"vless"` 下配置：
+在 `~/.pig/agent/vless.json` 的 `"vless"` 下配置。扩展把生成的 UUID 和 REALITY 密钥保存到该文件（权限 `0600`）。`vless.json` 没配置的字段仍可从 `settings.json` 的 `vless` 设置读取，扩展不会再改写 `settings.json`。
 
 | 设置项 | 默认值 | 说明 |
 | --- | --- | --- |

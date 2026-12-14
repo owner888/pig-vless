@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Pig\CodingAgent\Config as PigConfig;
 use Pig\CodingAgent\Extensions\ExtensionApi;
 use Pig\CodingAgent\Extensions\Events\SessionShutdownEvent;
 use Pig\CodingAgent\Extensions\Events\SessionStartEvent;
@@ -20,8 +21,8 @@ require_once dirname(__DIR__) . '/src/autoload.php';
 /**
  * A VLESS inbound beside the agent, so a phone can go through this machine.
  *
- * Loading it fills in `settings.json` — a listen address and a UUID, made once and kept, so the
- * phone's link stays valid across restarts — but **listens on nothing until asked**:
+ * The default address and a UUID saved to `vless.json` keep the phone's link stable across
+ * restarts, but it **listens on nothing until asked**:
  * `/vless start`. `/web`'s shape: `start | stop | restart | status | keygen`, and the bare command
  * is `status`, because a proxy port is not something to open by accident. The session ending stops
  * it.
@@ -46,10 +47,11 @@ return static function (ExtensionApi $pig): void {
     $server = null;
     $running = false;
     $problem = null;
+    $config = new Config(PigConfig::home());
 
-    $buildServer = static function () use ($pig, &$server, &$problem): void {
+    $buildServer = static function () use ($pig, $config, &$server, &$problem): void {
         try {
-            $server = Config::server($pig->getSettings());
+            $server = $config->server($pig->getSettings());
             $problem = null;
         } catch (Throwable $e) {
             $server = null;
@@ -69,9 +71,9 @@ return static function (ExtensionApi $pig): void {
         }
     });
 
-    $pig->registerCommand(
-        'vless',
-        static function (string $args, ExtensionContext $ctx) use ($pig, $buildServer, &$server, &$running, &$problem): void {
+    $pig->registerCommand('vless', [
+        'description' => 'VLESS inbound: start | stop | restart | status | keygen',
+        'handler' => static function (string $args, ExtensionContext $ctx) use ($pig, $config, $buildServer, &$server, &$running, &$problem): void {
             $say = static function (string $text, string $level = 'info') use ($ctx): void {
                 if ($ctx->hasUi) {
                     $ctx->ui->notify($text, $level);
@@ -87,7 +89,13 @@ return static function (ExtensionApi $pig): void {
             }
 
             if ($action === 'keygen') {
-                $pair = Config::keygen($pig->getSettings());
+                try {
+                    $pair = $config->keygen($pig->getSettings());
+                } catch (Throwable $e) {
+                    $say("VLESS could not save the key: {$e->getMessage()}", 'error');
+
+                    return;
+                }
                 $wasRunning = $running;
                 if ($wasRunning) {
                     $server?->stop();
@@ -99,7 +107,7 @@ return static function (ExtensionApi $pig): void {
                     $running = true;
                 }
                 $say(
-                    "Generated REALITY X25519 key pair (saved to vless.reality):\n"
+                    "Generated REALITY X25519 key pair (saved to vless.json):\n"
                     . "PrivateKey: {$pair['privateKey']}\n"
                     . "PublicKey:  {$pair['publicKey']}",
                     'info',
@@ -165,6 +173,5 @@ return static function (ExtensionApi $pig): void {
                 $running ? 'info' : 'warning',
             );
         },
-        'VLESS inbound: start | stop | restart | status | keygen',
-    );
+    ]);
 };

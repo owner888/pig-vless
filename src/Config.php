@@ -4,18 +4,30 @@ declare(strict_types=1);
 
 namespace PigVless;
 
+use Closure;
+use JsonException;
+use Pig\CodingAgent\CredentialFile;
+use Pig\CodingAgent\FileLock;
 use Pig\CodingAgent\Settings;
+use RuntimeException;
 
 /**
  * The `vless` settings as a server — one reading for `/vless` in a session and `pig vless` on the
  * command line, so a phone's link is the same whichever of the two opened the port.
  *
- * What is missing is made once and written back (`vless.listen`, `vless.uuid`, and with
- * `vless.reality` its key pair and a short id), so the link stays valid across restarts.
+ * Legacy settings are read-only. Generated values are saved in the package's own file,
+ * shared by the command and the CLI so the link stays valid across restarts.
  */
 final class Config
 {
     public const string DEFAULT_LISTEN = '0.0.0.0:10086';
+
+    private readonly string $path;
+
+    public function __construct(string $home)
+    {
+        $this->path = rtrim($home, '/\\') . '/vless.json';
+    }
 
     /**
      * The server the settings describe, not yet listening. `$host` and `$port`, when given, are
@@ -24,17 +36,13 @@ final class Config
      *
      * @throws \Throwable what `VlessServer` refuses (a bad UUID, a REALITY key that is not one, …)
      */
-    public static function server(?Settings $settings, ?string $host = null, ?int $port = null): VlessServer
+    public function server(?Settings $settings, ?string $host = null, ?int $port = null): VlessServer
     {
-        $config = $settings?->get('vless');
-        $config = is_array($config) ? $config : [];
+        return $this->update($settings, static fn (array $config, array &$saved): VlessServer => self::build($config, $saved, $host, $port));
+    }
 
-        $listen = $config['listen'] ?? null;
-
-        if (!is_string($listen) || $listen === '') {
-            $listen = self::DEFAULT_LISTEN;
-            $settings?->set('vless.listen', $listen);
-        }
+    private static function build(array $config, array &$saved, ?string $host, ?int $port): VlessServer
+    {
 
         $uuid = $config['uuid'] ?? null;
 
@@ -44,7 +52,7 @@ final class Config
             $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
             $hex = bin2hex($bytes);
             $uuid = substr($hex, 0, 8) . '-' . substr($hex, 8, 4) . '-' . substr($hex, 12, 4) . '-' . substr($hex, 16, 4) . '-' . substr($hex, 20);
-            $settings?->set('vless.uuid', $uuid);
+            $saved['uuid'] = $uuid;
         }
 
         $reality = is_array($config['reality'] ?? null) ? $config['reality'] : null;
@@ -53,19 +61,19 @@ final class Config
                 $pair = Reality::generateKeyPair();
                 $reality['privateKey'] = $pair['privateKey'];
                 $reality['publicKey'] = $pair['publicKey'];
-                $settings?->set('vless.reality.privateKey', $pair['privateKey']);
-                $settings?->set('vless.reality.publicKey', $pair['publicKey']);
+                $saved['reality']['privateKey'] = $pair['privateKey'];
+                $saved['reality']['publicKey'] = $pair['publicKey'];
             }
             if (!isset($reality['shortIds']) && !isset($reality['shortId'])) {
                 $sid = bin2hex(random_bytes(4));
                 $reality['shortIds'] = [$sid];
-                $settings?->set('vless.reality.shortIds', [$sid]);
+                $saved['reality']['shortIds'] = [$sid];
             }
         } else {
             $reality = null;
         }
 
-        [$listenHost, $listenPort] = self::listen($listen);
+        [$listenHost, $listenPort] = self::addressOf($config);
         $wsPath = $config['wsPath'] ?? $config['path'] ?? null;
 
         return new VlessServer(
@@ -85,22 +93,96 @@ final class Config
      *
      * @return array{privateKey: string, publicKey: string}
      */
-    public static function keygen(?Settings $settings): array
+    public function keygen(?Settings $settings): array
     {
-        $pair = Reality::generateKeyPair();
-        $settings?->set('vless.reality.privateKey', $pair['privateKey']);
-        $settings?->set('vless.reality.publicKey', $pair['publicKey']);
-        if ($settings?->get('vless.reality.dest') === null) {
-            $settings?->set('vless.reality.dest', 'www.apple.com:443');
+        return $this->update($settings, static function (array $config, array &$saved): array {
+            $pair = Reality::generateKeyPair();
+            $reality = $config['reality'] ?? null;
+            $reality = is_array($reality) ? $reality : [];
+            $extra = $pair;
+            if (!isset($reality['dest'])) {
+                $extra['dest'] = 'www.apple.com:443';
+            }
+            if (!isset($reality['serverNames'])) {
+                $extra['serverNames'] = ['www.apple.com'];
+            }
+            if (!isset($reality['shortIds']) && !isset($reality['shortId'])) {
+                $extra['shortIds'] = [bin2hex(random_bytes(4))];
+            }
+            $saved['reality'] = array_replace(is_array($saved['reality'] ?? null) ? $saved['reality'] : [], $extra);
+
+            return $pair;
+        });
+    }
+
+    /** @return array{0: string, 1: int} */
+    public function address(?Settings $settings): array
+    {
+        return self::addressOf(self::merge($settings, $this->read()));
+    }
+
+    /** @return array{0: string, 1: int} */
+    private static function addressOf(array $config): array
+    {
+        $listen = $config['listen'] ?? null;
+
+        return self::listen(is_string($listen) && $listen !== '' ? $listen : self::DEFAULT_LISTEN);
+    }
+
+    /**
+     * @template T
+     * @param Closure(array<string, mixed>, array<string, mixed>): T $change
+     * @return T
+     */
+    private function update(?Settings $settings, Closure $change): mixed
+    {
+        return FileLock::hold(FileLock::pathFor($this->path), function () use ($settings, $change): mixed {
+            $before = $saved = $this->read();
+            $result = $change(self::merge($settings, $saved), $saved);
+            if ($saved !== $before) {
+                CredentialFile::write($this->path, ['vless' => $saved]);
+            }
+
+            return $result;
+        });
+    }
+
+    /** @return array<string, mixed> */
+    private function read(): array
+    {
+        if (!file_exists($this->path) && !is_link($this->path)) {
+            return [];
         }
-        if ($settings?->get('vless.reality.serverNames') === null) {
-            $settings?->set('vless.reality.serverNames', ['www.apple.com']);
+        $json = file_get_contents($this->path);
+        if ($json === false) {
+            throw new RuntimeException("Could not read {$this->path}.");
         }
-        if ($settings?->get('vless.reality.shortIds') === null) {
-            $settings?->set('vless.reality.shortIds', [bin2hex(random_bytes(4))]);
+        try {
+            $data = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException $error) {
+            throw new RuntimeException("Invalid JSON in {$this->path}: {$error->getMessage()}", 0, $error);
+        }
+        if (!is_array($data['vless'] ?? null) || ($data['vless'] !== [] && array_is_list($data['vless']))) {
+            throw new RuntimeException("{$this->path} needs a vless settings object.");
         }
 
-        return $pair;
+        return $data['vless'];
+    }
+
+    /**
+     * Overlay package settings without merging individual entries in lists.
+     * @param array<string, mixed> $saved
+     * @return array<string, mixed>
+     */
+    private static function merge(?Settings $settings, array $saved): array
+    {
+        $legacy = $settings?->get('vless');
+        $legacy = is_array($legacy) ? $legacy : [];
+        if (is_array($legacy['reality'] ?? null) && is_array($saved['reality'] ?? null)) {
+            $saved['reality'] = array_replace($legacy['reality'], $saved['reality']);
+        }
+
+        return array_replace($legacy, $saved);
     }
 
     /**

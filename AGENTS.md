@@ -15,8 +15,8 @@ worked on. Keep this file under 100 lines.
   detection, and `CMD_DIRECT` zero-copy splice transition.
 - `src/Raw.php` is the unframed TCP protocol; `src/WsBinary.php` is the RFC 6455 binary
   WebSocket protocol (with `Sec-WebSocket-Protocol` 0-RTT early data).
-- `src/Config.php` reads the `vless` settings into a `VlessServer` (writing back what is missing);
-  `/vless` and `pig vless` both go through it, so the phone's link is the same from either.
+- `src/Config.php` reads `vless.json` over legacy `vless` settings and saves generated values only
+  in `vless.json`; `/vless` and `pig vless` use the same store.
 - `extensions/pig-vless.php` registers the session hooks and `/vless` (`start | stop | restart | status | keygen`).
 - `cli/vless.php` is `pig vless start [-d] [--host H] [--port N] | stop | restart | status | keygen`, declared in
   `composer.json` `extra.pig.cli`; `-d` is pig's `Cli\Daemon` (`vless.pid`, `vless.log`).

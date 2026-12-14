@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace PigVless\Test\Unit;
 
 use PHPUnit\Framework\TestCase;
+use Pig\CodingAgent\Extensions\Events\SessionStartEvent;
+use Pig\CodingAgent\Extensions\ExtensionApi;
+use Pig\CodingAgent\Extensions\ExtensionContext;
+use Pig\CodingAgent\Settings;
+use Pig\CodingAgent\Test\Extensions\NoticingUi;
 use PigVless\Config;
 use RuntimeException;
 
@@ -115,12 +120,66 @@ final class CliTest extends TestCase
 
     public function testTheSettingsOneServerIsReadTheSameWayBothDoorsReadIt(): void
     {
-        $server = Config::server(null);
+        $server = (new Config($this->home))->server(null);
 
         $this->assertSame('0.0.0.0', $server->host);
         $this->assertSame(10086, $server->port);
         $this->assertSame('TCP', Config::mode($server));
         $this->assertStringContainsString("@<this machine's address>:10086", Config::shareLink($server));
+    }
+
+    public function testSlashCommandSavesAStableIdentityThatTheCliReuses(): void
+    {
+        $settingsPath = $this->home . '/settings.json';
+        $legacy = json_decode((string) file_get_contents($settingsPath), true, flags: JSON_THROW_ON_ERROR);
+        unset($legacy['vless']['uuid']);
+        $json = json_encode($legacy, JSON_THROW_ON_ERROR);
+        file_put_contents($settingsPath, $json);
+        $oldHome = getenv('PIG_CODING_AGENT_DIR');
+        putenv('PIG_CODING_AGENT_DIR=' . $this->home);
+        ExtensionApi::useSettings(Settings::load($this->root, $this->home));
+        try {
+            $file = dirname(__DIR__, 2) . '/extensions/pig-vless.php';
+            $api = new ExtensionApi($this->root, $file);
+            (require $file)($api);
+            $ui = new NoticingUi();
+            $ctx = new ExtensionContext($this->root, ui: $ui, hasUi: true);
+            foreach ($api->handlers('session_start') as $handler) {
+                $handler(new SessionStartEvent(), $ctx);
+            }
+            ($api->commands()['vless']->handler)('status', $ctx);
+            $savedFile = $this->home . '/vless.json';
+            $saved = json_decode((string) file_get_contents($savedFile), true, flags: JSON_THROW_ON_ERROR);
+            $link = "vless://{$saved['vless']['uuid']}@127.0.0.1:{$this->port}";
+            self::assertStringContainsString($link, implode("\n", $ui->notices));
+            self::assertSame(0o600, fileperms($savedFile) & 0o777);
+
+            [$status, $out] = $this->pig('status');
+            self::assertSame(3, $status, $out);
+            self::assertStringContainsString($link, $out);
+            self::assertSame($json, file_get_contents($settingsPath));
+        } finally {
+            ExtensionApi::useSettings(null);
+            putenv($oldHome === false ? 'PIG_CODING_AGENT_DIR' : 'PIG_CODING_AGENT_DIR=' . $oldHome);
+        }
+    }
+
+    public function testKeygenLeavesLegacySettingsAloneAndReusesSavedRealityKeys(): void
+    {
+        if (!function_exists('sodium_crypto_box_keypair')) {
+            self::markTestSkipped('ext-sodium');
+        }
+
+        $path = $this->home . '/settings.json';
+        $before = file_get_contents($path);
+        [$status, $out] = $this->pig('keygen');
+        self::assertSame(0, $status, $out);
+        $saved = json_decode((string) file_get_contents($this->home . '/vless.json'), true, flags: JSON_THROW_ON_ERROR);
+        $reality = $saved['vless']['reality'];
+        [, $out] = $this->pig('status');
+        self::assertStringContainsString('pbk=' . $reality['publicKey'], $out);
+        self::assertStringContainsString('sid=' . $reality['shortIds'][0], $out);
+        self::assertSame($before, file_get_contents($path));
     }
 
     /** @return array{0: int, 1: string} */

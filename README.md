@@ -10,11 +10,11 @@ A minimal [VLESS](https://xtls.github.io/en/development/protocols/vless.html) in
 pig install git:github.com/owner888/pig-vless
 ```
 
-No Composer dependencies. `pig-vless` was bundled with pig until it became this package. `pig update` removes the old bundled copy and prints the install line above; your `vless.*` settings and `disabledExtensions: ["pig-vless"]` carry over.
+Requires pig 2.0.68 or later. No Composer dependencies. `pig-vless` was bundled with pig until it became this package. `pig update` removes the old bundled copy and prints the install line above; your `vless.*` settings and `disabledExtensions: ["pig-vless"]` carry over.
 
 ## Usage
 
-Loading the extension writes `vless.listen` (`0.0.0.0:10086`) and a generated `vless.uuid` into `~/.pig/agent/settings.json` so the phone's link stays valid across restarts, but **listens on nothing until you ask**:
+The default address is `0.0.0.0:10086`. If no UUID is configured, the extension saves a generated one in `~/.pig/agent/vless.json` so the phone's link stays valid across restarts. It **listens on nothing until you ask**:
 
 ```text
 /vless start      # open the port
@@ -26,7 +26,7 @@ Loading the extension writes `vless.listen` (`0.0.0.0:10086`) and a generated `v
 
 ### On a server: `pig vless`
 
-The same from the shell, with no session — for a machine that should keep the port open with nobody logged in. Needs a pig that runs package commands (`pig <name>`, the release after 2.0.45).
+The same from the shell, with no session — for a machine that should keep the port open with nobody logged in.
 
 ```bash
 pig vless start -d   # in the background; pid and log in ~/.pig/agent/vless.pid, vless.log
@@ -38,11 +38,11 @@ pig vless stop
 pig vless keygen     # as /vless keygen; a running daemon needs `pig vless restart` to use the key
 ```
 
-It reads the same `~/.pig/agent/settings.json` as `/vless`, so the phone's link is the same either way. While `pig vless` holds the port, `/vless start` in a session says so.
+It shares `vless.json` with `/vless` and uses only user settings as a fallback, not project settings. While `pig vless` holds the port, `/vless start` in a session says so.
 
 ## Transports & Settings
 
-Configure under `"vless"` in `~/.pig/agent/settings.json`:
+Configure under `"vless"` in `~/.pig/agent/vless.json`. The extension writes generated UUIDs and REALITY keys there with mode `0600`. Existing `vless` settings in `settings.json` still work for fields not set in `vless.json`; the extension never rewrites `settings.json`.
 
 | Setting | Default | Description |
 | --- | --- | --- |
